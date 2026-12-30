@@ -1,0 +1,9 @@
+# 本地环境与临时文件
+.env
+.tmp/
+*.log
+backup-*.json
+messages-backup-*.json
+node_modules/
+Thumbs.db
+.DS_Store

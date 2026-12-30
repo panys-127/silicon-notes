@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.tmp
+node_modules
+backup-*.json
+messages-*.json
+*.log
+acl-recovery

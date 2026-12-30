@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#15181b"/>
+  <path d="M14 12h36a3 3 0 0 1 3 3v27L42 53H14a3 3 0 0 1-3-3V15a3 3 0 0 1 3-3z" fill="#fff3a3"/>
+  <path d="M42 53v-8a3 3 0 0 1 3-3h8z" fill="#e2cf77"/>
+  <text x="29" y="40" text-anchor="middle" font-size="22" font-family="Songti SC, SimSun, serif" font-weight="700" fill="#2a241c">硅</text>
+</svg>

@@ -1,0 +1,6 @@
+# 设置了 SITE_ADDRESS=你的域名 时，Caddy 会自动申请并续期 HTTPS 证书；
+# 没设置时退回用 HTTP 在 80 端口提供（方便先用 IP 试跑）。
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	reverse_proxy app:8787
+}
