@@ -116,6 +116,8 @@ docker compose up -d --build
 - 构建日志（Build Logs）成功只代表镜像构建完成；启动情况看 Deploy Logs，正常会打印 `[硅基便签] 已启动`。
 - 首次挂上空卷后首页可能是空墙（镜像里的欢迎便签会被空卷遮住），贴一张测试便签后就会在 `/data/messages.json` 里生成数据。
 - **端口**：Railway 运行时会注入 `PORT`（常见是 8080），镜像里不要写死 `PORT`。本项目的 `Dockerfile` 已经不设置 `PORT`，由应用的 `server.mjs` 读取平台注入的值（没有时回退 8787），`HEALTHCHECK` 也跟着 `$PORT` 走。域名的 target port 必须和运行时 `PORT` 一致；如果服务变量里手动设过 `PORT`，让它等于域名 target port（例如都改成 8080），或者删掉该变量交给 Railway 自动注入。Deploy Logs 里的 `[硅基便签] 已启动：http://127.0.0.1:<端口>` 会显示实际监听端口。
+- **Dockerfile 里不要写 `VOLUME` 指令**：Railway 的构建器会直接拒绝（报错类似 `docker VOLUME at Line N is not supported, use Railway Volumes`），所以本项目的 `Dockerfile` 已去掉 `VOLUME ["/data"]`；持久化靠 Railway 控制台挂载到 `/data` 的卷。
+- **卷权限**：Railway 以 `root` 身份挂载卷（见 [Volumes 文档 Permissions](https://docs.railway.com/volumes#permissions)）。本项目容器保持 `root` 运行，保证非空的持久卷可写；如果改成非 root 用户运行，需要在 Railway 服务变量里加 `RAILWAY_RUN_UID=0`。
 
 ---
 
