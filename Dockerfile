@@ -15,7 +15,6 @@ COPY --chown=node:node data/messages.json /data/messages.json
 USER node
 
 EXPOSE 8787
-VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD wget -q -O - http://127.0.0.1:8787/healthz >/dev/null || exit 1
