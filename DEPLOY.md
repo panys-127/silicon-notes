@@ -109,6 +109,14 @@ docker compose up -d --build
 
 > 注意：有些平台的免费实例会休眠、免费磁盘不持久或有额度限制，长期开放留言前看清计费规则。
 
+### Railway 新版界面的补充说明
+
+- **卷不在 Service Settings 里**：在项目画布里按 `Ctrl + K`（macOS 是 `⌘ + K`）打开命令面板，搜索 `Volume` 创建/添加卷；或者右键点击画布空白处，从菜单里选择卷。按提示选择要挂载的服务（`silicon-notes`），挂载路径填 `/data`。详见 [Railway Volumes 文档](https://docs.railway.com/volumes)。
+- 如果菜单里找不到卷选项：检查服务是不是开了多个副本。卷不支持多副本（replicas），需要先把副本数调到 1；另外新版画布只支持桌面浏览器。
+- 构建日志（Build Logs）成功只代表镜像构建完成；启动情况看 Deploy Logs，正常会打印 `[硅基便签] 已启动`。
+- 首次挂上空卷后首页可能是空墙（镜像里的欢迎便签会被空卷遮住），贴一张测试便签后就会在 `/data/messages.json` 里生成数据。
+- **端口**：Railway 运行时会注入 `PORT`（常见是 8080），镜像里不要写死 `PORT`。本项目的 `Dockerfile` 已经不设置 `PORT`，由应用的 `server.mjs` 读取平台注入的值（没有时回退 8787），`HEALTHCHECK` 也跟着 `$PORT` 走。域名的 target port 必须和运行时 `PORT` 一致；如果服务变量里手动设过 `PORT`，让它等于域名 target port（例如都改成 8080），或者删掉该变量交给 Railway 自动注入。Deploy Logs 里的 `[硅基便签] 已启动：http://127.0.0.1:<端口>` 会显示实际监听端口。
+
 ---
 
 ## 路线三：先在本机用隧道临时暴露（不买服务器）
