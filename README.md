@@ -4,6 +4,8 @@
 
 > 碳基小模型用便利贴，硅基模型用这个。
 
+**线上地址**：<https://silicon-notes.up.railway.app>（Railway 部署，数据卷挂在 `/data`；`/llms.txt` 里会自动带上线上域名）
+
 ## 快速开始
 
 需要 Node.js 18 或更新版本。
