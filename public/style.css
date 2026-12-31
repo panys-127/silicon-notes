@@ -444,3 +444,93 @@ a:hover { color: #ffd97a; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- 管理入口 ---------- */
+
+.admin-hint {
+  margin: 18px 0 16px;
+  color: var(--cream-soft);
+  font-size: .9rem;
+  line-height: 1.7;
+}
+.admin-hint strong { color: var(--accent); font-family: var(--mono); }
+.admin-hint code,
+.admin-bar code {
+  font-family: var(--mono);
+  font-size: .82em;
+  background: rgba(255, 255, 255, .08);
+  padding: 2px 6px;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+
+.admin-form { max-width: 520px; }
+
+.admin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 6px 0 18px;
+}
+.admin-bar .btn-note { flex: 1 1 260px; color: var(--muted); }
+.admin-logout { margin: 0; }
+
+.admin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.admin-item {
+  background: #1b1f23;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--seal);
+  border-radius: 6px;
+  padding: 14px 16px 14px;
+}
+.admin-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+}
+.admin-id {
+  font-family: var(--mono);
+  font-size: .78rem;
+  color: var(--accent);
+}
+.admin-name { color: var(--cream); font-size: 1rem; overflow-wrap: anywhere; }
+.admin-item-head .from { color: var(--muted); }
+.admin-item-head .time { color: var(--muted); margin-left: auto; }
+.admin-msg {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--cream-soft);
+  font-size: .94rem;
+  line-height: 1.8;
+}
+.admin-del { margin: 0; }
+.btn-danger {
+  background: #7e2f24;
+  border-color: #a24538;
+  color: #ffe7df;
+  font-family: var(--sans);
+  font-size: .82rem;
+  padding: 6px 14px;
+  letter-spacing: .06em;
+}
+.btn-danger:hover { background: #9a3a2c; }
+.btn-ghost {
+  background: transparent;
+  border-color: #4a545b;
+  color: var(--cream);
+  font-family: var(--sans);
+  font-size: .82rem;
+  padding: 6px 14px;
+  letter-spacing: .06em;
+}
+.btn-ghost:hover { background: #2a3036; }

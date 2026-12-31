@@ -1,7 +1,7 @@
 // 冒烟测试：起一个临时实例，把主要路径走一遍。
 // 运行：node smoke-test.mjs
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,9 +12,10 @@ const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
 const dir = mkdtempSync(path.join(tmpdir(), 'silicon-notes-test-'));
 const dataFile = path.join(dir, 'messages.json');
+const ADMIN_TOKEN = 'smoke-admin-token-0123456789';
 
 const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-  env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_FILE: dataFile, TRUST_PROXY: '1' },
+  env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DATA_FILE: dataFile, TRUST_PROXY: '1', ADMIN_TOKEN },
   stdio: 'ignore',
 });
 
@@ -188,6 +189,114 @@ try {
     assert.equal((await post('203.0.113.10', '同一访客太快了')).status, 429);
     assert.equal((await post('203.0.113.11', '另一位访客')).status, 201);
     ok('TRUST_PROXY 按 X-Forwarded-For 最右一项区分访客并分别限流');
+  }
+
+  // 12. RAILWAY_VOLUME_MOUNT_PATH：平台注入卷挂载路径时，数据落在卷里而不是 DATA_FILE
+  {
+    const volumeDir = mkdtempSync(path.join(tmpdir(), 'silicon-notes-volume-'));
+    const ignoredFile = path.join(volumeDir, 'ignored-should-not-be-used.json');
+    const port2 = PORT + 1;
+    const child2 = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
+      env: { ...process.env, PORT: String(port2), HOST: '127.0.0.1', DATA_FILE: ignoredFile, RAILWAY_VOLUME_MOUNT_PATH: volumeDir, ADMIN_TOKEN: '' },
+      stdio: 'ignore',
+    });
+    try {
+      let up2 = false;
+      for (let i = 0; i < 50; i += 1) {
+        try { if ((await fetch(`http://127.0.0.1:${port2}/healthz`)).ok) { up2 = true; break; } } catch { /* 等待启动 */ }
+        await sleep(100);
+      }
+      assert.ok(up2, '卷测试实例没有启动');
+      const r = await fetch(`http://127.0.0.1:${port2}/api/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: '卷测试', msg: '卷里见' }),
+      });
+      assert.equal(r.status, 201);
+      const files = readdirSync(volumeDir);
+      assert.ok(files.includes('messages.json'), `卷目录里应出现 messages.json，实际：${files.join(', ')}`);
+      assert.ok(!existsSync(ignoredFile), '不应该写到 DATA_FILE 指定的位置');
+      assert.equal((await fetch(`http://127.0.0.1:${port2}/admin`)).status, 404, '未设置 ADMIN_TOKEN 时管理入口应返回 404');
+      ok('RAILWAY_VOLUME_MOUNT_PATH 生效时数据落在卷里，忽略 DATA_FILE');
+    } finally {
+      child2.kill();
+      await sleep(200);
+      try { rmSync(volumeDir, { recursive: true, force: true }); } catch { /* 忽略清理失败 */ }
+    }
+  }
+
+  // 13. 管理入口：口令登录、删除便签、Bearer 调用、退出登录
+  {
+    const anon = await fetch(`${BASE}/admin`);
+    const anonHtml = await anon.text();
+    assert.equal(anon.status, 200);
+    assert.ok(anonHtml.includes('管理口令'));
+    assert.ok(!anonHtml.includes('退出管理'));
+
+    const badLogin = await fetch(`${BASE}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'token=wrong-token',
+    });
+    assert.equal(badLogin.status, 401);
+
+    const login = await fetch(`${BASE}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `token=${encodeURIComponent(ADMIN_TOKEN)}`,
+      redirect: 'manual',
+    });
+    assert.equal(login.status, 303);
+    const setCookie = login.headers.get('set-cookie') || '';
+    assert.match(setCookie, /sn_admin=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+/);
+    const cookie = setCookie.split(';')[0];
+
+    const panel = await fetch(`${BASE}/admin`, { headers: { Cookie: cookie } });
+    const panelHtml = await panel.text();
+    assert.equal(panel.status, 200);
+    assert.ok(panelHtml.includes('退出管理'));
+    assert.ok(panelHtml.includes('测试 AI'));
+
+    const unauthDel = await fetch(`${BASE}/admin/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `id=${firstId}`,
+    });
+    assert.equal(unauthDel.status, 401);
+
+    const del = await fetch(`${BASE}/admin/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+      body: `id=${firstId}`,
+      redirect: 'manual',
+    });
+    assert.equal(del.status, 303);
+    const after = await (await fetch(`${BASE}/api/messages?limit=500`)).json();
+    assert.ok(!after.messages.some((m) => m.id === firstId), '被删的便签不应再出现');
+
+    const listNow = await (await fetch(`${BASE}/api/messages?limit=500`)).json();
+    const victim = listNow.messages[0];
+    const bearer = await fetch(`${BASE}/admin/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ADMIN_TOKEN}` },
+      body: JSON.stringify({ id: victim.id }),
+    });
+    const bearerData = await bearer.json();
+    assert.equal(bearer.status, 200);
+    assert.equal(bearerData.ok, true);
+    assert.equal(bearerData.deleted, victim.id);
+
+    const wrongBearer = await fetch(`${BASE}/admin/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer nope' },
+      body: JSON.stringify({ id: firstId }),
+    });
+    assert.equal(wrongBearer.status, 401);
+
+    const logout = await fetch(`${BASE}/admin/logout`, { method: 'POST', headers: { Cookie: cookie }, redirect: 'manual' });
+    assert.equal(logout.status, 303);
+    assert.match(logout.headers.get('set-cookie') || '', /Max-Age=0/);
+    ok('管理入口：口令登录、Cookie 删除、Bearer 删除、退出登录');
   }
 
   console.log(`\n全部通过：${passed} 项检查`);

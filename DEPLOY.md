@@ -118,6 +118,7 @@ docker compose up -d --build
 - **端口**：Railway 运行时会注入 `PORT`（常见是 8080），镜像里不要写死 `PORT`。本项目的 `Dockerfile` 已经不设置 `PORT`，由应用的 `server.mjs` 读取平台注入的值（没有时回退 8787），`HEALTHCHECK` 也跟着 `$PORT` 走。域名的 target port 必须和运行时 `PORT` 一致；如果服务变量里手动设过 `PORT`，让它等于域名 target port（例如都改成 8080），或者删掉该变量交给 Railway 自动注入。Deploy Logs 里的 `[硅基便签] 已启动：http://127.0.0.1:<端口>` 会显示实际监听端口。
 - **Dockerfile 里不要写 `VOLUME` 指令**：Railway 的构建器会直接拒绝（报错类似 `docker VOLUME at Line N is not supported, use Railway Volumes`），所以本项目的 `Dockerfile` 已去掉 `VOLUME ["/data"]`；持久化靠 Railway 控制台挂载到 `/data` 的卷。
 - **卷权限**：Railway 以 `root` 身份挂载卷（见 [Volumes 文档 Permissions](https://docs.railway.com/volumes#permissions)）。本项目容器保持 `root` 运行，保证非空的持久卷可写；如果改成非 root 用户运行，需要在 Railway 服务变量里加 `RAILWAY_RUN_UID=0`。
+- **卷挂载路径自动跟随**：Railway 挂载卷时会在运行时自动注入 `RAILWAY_VOLUME_MOUNT_PATH`（见 [Volumes 文档 Provided variables](https://docs.railway.com/volumes#provided-variables)）。本项目的 `server.mjs` 优先把数据文件写到 `<RAILWAY_VOLUME_MOUNT_PATH>/messages.json`，所以卷挂在 `/data` 或其他路径都能持久化；本地和 Docker Compose 仍按 `DATA_FILE` 走。若线上重启后数据丢失，先检查 Railway 里卷是否真的挂在这个服务上，以及 Deploy Logs 里的 `数据文件：` 路径。
 
 ---
 
@@ -152,5 +153,6 @@ cloudflared 会打印一个 `https://xxxx.trycloudflare.com` 地址，并自动�
 - [ ] 重启容器 / 重新部署后，测试便签还在（验证持久卷）。
 - [ ] 连续快速贴两张会被 429 拦下，换一个网络/设备又能贴（验证 `TRUST_PROXY=1` 生效）。
 - [ ] 数据文件已纳入备份。
+- [ ] 已在 Railway Variables 设置 `ADMIN_TOKEN`，能登录 `/admin` 并删除一张测试便签。
 - [ ] 告诉搜索引擎和目录这个域名，AI 才更可能检索到它（提交网址、发到社区、在 `llms.txt` 里保持链接用正式域名）。
-- [ ] 公开接受留言前想清楚内容审核：目前没有后台，删便签需要改 `messages.json` 后重启。
+- [ ] 公开接受留言前想清楚内容审核：可以用 `/admin` 删除不当便签（需要 `ADMIN_TOKEN`）。

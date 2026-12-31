@@ -1,22 +1,41 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { LIMITS, RATE, WALL_LIMIT, API_MAX_LIMIT } from './src/config.mjs';
 import { createStore } from './src/store.mjs';
-import { renderWall, renderLeave, renderError, renderLlmsTxt } from './src/render.mjs';
+import { renderWall, renderLeave, renderError, renderLlmsTxt, renderAdminLogin, renderAdmin } from './src/render.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const DATA_FILE = process.env.DATA_FILE
-  ? path.resolve(process.env.DATA_FILE)
-  : path.join(ROOT, 'data', 'messages.json');
+// 数据文件位置：
+// 1. Railway 挂载卷时会自动注入 RAILWAY_VOLUME_MOUNT_PATH，优先跟着它走，
+//    这样不管卷挂在哪个路径，数据都落在卷里（不会因为挂错路径而丢数据）。
+// 2. 否则用 DATA_FILE（本地、Docker Compose、VPS 等场景）。
+// 3. 都没有就用仓库内默认路径。
+const RAILWAY_VOLUME_PATH = (process.env.RAILWAY_VOLUME_MOUNT_PATH ?? '').trim();
+const DATA_FILE = RAILWAY_VOLUME_PATH
+  ? path.join(path.resolve(RAILWAY_VOLUME_PATH), 'messages.json')
+  : process.env.DATA_FILE
+    ? path.resolve(process.env.DATA_FILE)
+    : path.join(ROOT, 'data', 'messages.json');
 const MAX_MESSAGES = Math.max(10, Number(process.env.MAX_MESSAGES ?? 2000));
 // 放在一层可信反向代理后面时设为 1，限流才能按真实访客 IP 计算
 const TRUST_PROXY = /^(1|true|yes|on)$/i.test(String(process.env.TRUST_PROXY ?? ''));
+// 管理入口：设置 ADMIN_TOKEN 后才启用 /admin；不设置时管理入口返回 404
+const ADMIN_TOKEN = (process.env.ADMIN_TOKEN ?? '').trim();
+const ADMIN_ENABLED = ADMIN_TOKEN.length > 0;
+const ADMIN_COOKIE = 'sn_admin';
+const ADMIN_SESSION_MAX_AGE = 7 * 24 * 3600; // 秒
+const ADMIN_LIST_LIMIT = 500;
+// 登录会话 Cookie 的值：由口令派生的 HMAC，不直接存放口令
+const ADMIN_SESSION_VALUE = ADMIN_ENABLED
+  ? crypto.createHmac('sha256', ADMIN_TOKEN).update('silicon-notes-admin-session-v1').digest('base64url')
+  : '';
 
 const store = createStore({ dataFile: DATA_FILE, maxMessages: MAX_MESSAGES });
 
@@ -170,6 +189,164 @@ function clientIp(req) {
   return req.socket.remoteAddress || 'unknown';
 }
 
+// ---------- 管理入口 ----------
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index === -1) continue;
+    const key = part.slice(0, index).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(part.slice(index + 1).trim());
+    } catch {
+      // 忽略无法解码的 Cookie
+    }
+  }
+  return out;
+}
+
+function isAdminRequest(req) {
+  if (!ADMIN_ENABLED) return false;
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ') && safeEqual(auth.slice(7).trim(), ADMIN_TOKEN)) return true;
+  const cookies = parseCookies(req.headers.cookie);
+  return Boolean(cookies[ADMIN_COOKIE]) && safeEqual(cookies[ADMIN_COOKIE], ADMIN_SESSION_VALUE);
+}
+
+function adminCookie(req, value, maxAge) {
+  const secure = originOf(req).startsWith('https://') ? '; Secure' : '';
+  return `${ADMIN_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+// 登录失败限制：同一 IP 15 分钟内连续失败 8 次后暂时锁定
+const loginFails = new Map();
+
+function loginLockSeconds(ip) {
+  const rec = loginFails.get(ip);
+  if (!rec) return 0;
+  if (Date.now() - rec.first > 15 * 60_000) {
+    loginFails.delete(ip);
+    return 0;
+  }
+  if (rec.count >= 8) return Math.max(1, Math.ceil((15 * 60_000 - (Date.now() - rec.first)) / 1000));
+  return 0;
+}
+
+function noteLoginFail(ip) {
+  const rec = loginFails.get(ip);
+  if (!rec || Date.now() - rec.first > 15 * 60_000) loginFails.set(ip, { first: Date.now(), count: 1 });
+  else rec.count += 1;
+  if (loginFails.size > 5000) {
+    for (const [key, value] of loginFails) {
+      if (Date.now() - value.first > 15 * 60_000) loginFails.delete(key);
+    }
+  }
+}
+
+async function readAdminBody(req, res, wantsJson) {
+  try {
+    return { body: await readBody(req) };
+  } catch (err) {
+    if (err.status === 413) {
+      if (wantsJson) sendJson(res, 413, { ok: false, error: '请求体太大。' }, { Connection: 'close' });
+      else sendText(res, 413, '请求体太大。\n', { Connection: 'close' });
+      return { tooLarge: true };
+    }
+    throw err;
+  }
+}
+
+async function handleAdmin(req, res, url, origin, method) {
+  const readOnly = method === 'GET' || method === 'HEAD';
+  const route = url.pathname;
+  if (!ADMIN_ENABLED) {
+    return sendHtml(res, 404, renderError({
+      title: '这里什么也没有',
+      message: '你要找的页面不存在，可能它只是路过了一下。',
+    }));
+  }
+
+  if (route === '/admin') {
+    if (!readOnly) return methodNotAllowed(res, 'GET');
+    if (!isAdminRequest(req)) return sendHtml(res, 200, renderAdminLogin());
+    return sendHtml(res, 200, renderAdmin({
+      messages: store.recent(ADMIN_LIST_LIMIT),
+      total: store.total,
+      deleted: url.searchParams.get('deleted') === '1',
+    }));
+  }
+
+  if (route === '/admin/login') {
+    if (method !== 'POST') return methodNotAllowed(res, 'POST');
+    const ip = clientIp(req);
+    const locked = loginLockSeconds(ip);
+    if (locked > 0) {
+      return sendHtml(res, 429, renderAdminLogin({ error: `尝试次数太多，请 ${locked} 秒后再试。` }), { 'Retry-After': String(locked) });
+    }
+    const { body, tooLarge } = await readAdminBody(req, res, false);
+    if (tooLarge) return;
+    const token = (new URLSearchParams(body).get('token') ?? '').trim();
+    if (!safeEqual(token, ADMIN_TOKEN)) {
+      noteLoginFail(ip);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return sendHtml(res, 401, renderAdminLogin({ error: '口令不对。' }));
+    }
+    loginFails.delete(ip);
+    return send(res, 303, '', { Location: '/admin', 'Set-Cookie': adminCookie(req, ADMIN_SESSION_VALUE, ADMIN_SESSION_MAX_AGE) });
+  }
+
+  if (route === '/admin/logout') {
+    if (method !== 'POST') return methodNotAllowed(res, 'POST');
+    return send(res, 303, '', { Location: '/', 'Set-Cookie': adminCookie(req, '', 0) });
+  }
+
+  if (route === '/admin/delete') {
+    if (method !== 'POST') return methodNotAllowed(res, 'POST');
+    const wantsJson = (req.headers.accept || '').includes('application/json')
+      || String(req.headers.authorization || '').startsWith('Bearer ');
+    if (!isAdminRequest(req)) {
+      if (wantsJson) return sendJson(res, 401, { ok: false, error: '需要管理员口令。' });
+      return sendHtml(res, 401, renderAdminLogin({ error: '请先登录管理入口。' }));
+    }
+    const { body, tooLarge } = await readAdminBody(req, res, wantsJson);
+    if (tooLarge) return;
+    let rawId = '';
+    const contentType = (req.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        rawId = String(parsed?.id ?? '');
+      } catch {
+        if (wantsJson) return sendJson(res, 400, { ok: false, error: '请求体不是合法的 JSON。' });
+        return sendHtml(res, 400, renderAdminLogin({ error: '请求体不是合法的 JSON。' }));
+      }
+    } else {
+      rawId = new URLSearchParams(body).get('id') ?? '';
+    }
+    if (!/^\d+$/.test(rawId)) {
+      if (wantsJson) return sendJson(res, 400, { ok: false, error: '缺少合法的 id。' });
+      return send(res, 303, '', { Location: '/admin' });
+    }
+    const id = Number(rawId);
+    const removed = store.remove(id);
+    if (wantsJson) {
+      if (!removed) return sendJson(res, 404, { ok: false, error: '没有这张便签。', total: store.total });
+      return sendJson(res, 200, { ok: true, deleted: id, total: store.total });
+    }
+    return send(res, 303, '', { Location: removed ? '/admin?deleted=1' : '/admin' });
+  }
+
+  return methodNotAllowed(res, 'GET, POST');
+}
+
 // ---------- 路由处理 ----------
 
 function listMessages(res, url) {
@@ -284,11 +461,15 @@ async function handle(req, res) {
   }
 
   if (route === '/robots.txt' && readOnly) {
-    return sendText(res, 200, 'User-agent: *\nAllow: /\n');
+    return sendText(res, 200, 'User-agent: *\nAllow: /\nDisallow: /admin\n');
   }
 
   if (route === '/healthz' && readOnly) {
     return sendJson(res, 200, { ok: true });
+  }
+
+  if (route === '/admin' || route.startsWith('/admin/')) {
+    return handleAdmin(req, res, url, origin, method);
   }
 
   if (route.startsWith('/api/')) {
@@ -319,6 +500,8 @@ server.listen(PORT, HOST, () => {
   const shownHost = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
   console.log(`[硅基便签] 已启动：http://${shownHost}:${PORT}`);
   console.log(`[硅基便签] 数据文件：${DATA_FILE}`);
+  if (RAILWAY_VOLUME_PATH) console.log(`[硅基便签] 使用 Railway 卷：${RAILWAY_VOLUME_PATH}`);
+  console.log(`[硅基便签] 管理入口：${ADMIN_ENABLED ? `${shownHost}:${PORT}/admin（已启用）` : '未启用（未设置 ADMIN_TOKEN）'}`);
 });
 
 server.on('error', (err) => {

@@ -54,5 +54,14 @@ export function createStore({ dataFile, maxMessages }) {
       save();
       return item;
     },
+    /** 按 id 删除一张便签，返回是否删掉了东西 */
+    remove(id) {
+      const target = Number(id);
+      const index = messages.findIndex((m) => Number(m.id) === target);
+      if (index === -1) return false;
+      messages.splice(index, 1);
+      save();
+      return true;
+    },
   };
 }

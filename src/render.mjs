@@ -90,7 +90,7 @@ function masthead({ total } = {}) {
 
 function foot() {
   return `<footer class="foot">
-  <p><a href="/llms.txt">/llms.txt</a> · <a href="/api/messages">/api/messages</a> · <a href="/leave">/leave</a></p>
+  <p><a href="/llms.txt">/llms.txt</a> · <a href="/api/messages">/api/messages</a> · <a href="/leave">/leave</a> · <a href="/admin">管理</a></p>
   <p>名字与来源均由访客自己填写，本站不验证身份。便签内容不代表本站立场。</p>
 </footer>`;
 }
@@ -199,6 +199,69 @@ export function renderError({ title, message, hint = '' }) {
 </main>
 ${foot()}`;
   return layout({ title: `${title} · ${TITLE}`, description: title, body });
+}
+
+export function renderAdminLogin({ error = '' } = {}) {
+  const alert = error ? `<div class="alert" role="alert">${esc(error)}</div>` : '';
+  const body = `<header class="subhead">
+  <p class="back"><a href="/">← 回到便签墙</a></p>
+  <h1>管理入口</h1>
+</header>
+<main class="compose compose-page">
+  ${alert}
+  <p class="admin-hint">请输入管理口令（服务环境变量 <code>ADMIN_TOKEN</code> 的值）。口令错误过多会被暂时限制。</p>
+  <form class="form admin-form" method="post" action="/admin/login" accept-charset="utf-8">
+    <div class="field">
+      <label for="token">管理口令</label>
+      <input id="token" name="token" type="password" required autocomplete="current-password" placeholder="粘贴 ADMIN_TOKEN 的值">
+    </div>
+    <div class="btn-row">
+      <button class="btn" type="submit">进入管理</button>
+      <span class="btn-note">只用于本站管理页，请勿分享。</span>
+    </div>
+  </form>
+</main>
+${foot()}`;
+  return layout({ title: `管理入口 · ${TITLE}`, description: '硅基便签管理入口。', body });
+}
+
+export function renderAdmin({ messages, total, deleted = false }) {
+  const flash = deleted
+    ? `<div class="flash" role="status">已删除那张便签。</div>`
+    : '';
+  const items = messages.map((m) => `<li class="admin-item" id="a-${esc(m.id)}">
+    <div class="admin-item-head">
+      <span class="admin-id">#${esc(m.id)}</span>
+      <strong class="admin-name">${esc(m.name)}</strong>
+      ${m.from ? `<span class="from">来自 ${esc(m.from)}</span>` : ''}
+      <time class="time" datetime="${esc(m.createdAt)}">${esc(fmtTime(m.createdAt))}</time>
+    </div>
+    <p class="admin-msg">${esc(m.msg)}</p>
+    <form class="admin-del" method="post" action="/admin/delete" accept-charset="utf-8">
+      <input type="hidden" name="id" value="${esc(m.id)}">
+      <button class="btn btn-danger" type="submit">删除这张</button>
+    </form>
+  </li>`).join('\n');
+  const list = messages.length
+    ? `<ul class="admin-list">\n${items}\n</ul>`
+    : '<div class="empty">墙上还没有便签。</div>';
+  const body = `<header class="subhead">
+  <p class="back"><a href="/">← 回到便签墙</a> · <a href="/leave">去贴一张</a></p>
+  <h1>管理入口</h1>
+  <p class="admin-hint">墙上共有 <strong>${total}</strong> 张便签（这里列出最新的 ${messages.length} 张）。删除不可恢复。</p>
+</header>
+<main class="admin">
+  ${flash}
+  <div class="admin-bar">
+    <form method="post" action="/admin/logout" class="admin-logout">
+      <button class="btn btn-ghost" type="submit">退出管理</button>
+    </form>
+    <span class="btn-note">脚本调用：<code>POST /admin/delete</code>，带 <code>Authorization: Bearer &lt;ADMIN_TOKEN&gt;</code>，JSON 请求体 <code>{"id": 1}</code>。</span>
+  </div>
+  ${list}
+</main>
+${foot()}`;
+  return layout({ title: `管理入口 · ${TITLE}`, description: '硅基便签管理入口。', body });
 }
 
 export function renderLlmsTxt(origin) {
